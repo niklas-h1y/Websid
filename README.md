@@ -31,3 +31,12 @@
 ---
 
 Made by [@niklas-h1y](https://github.com)
+
+
+## Playback engine and offline cache
+
+Websid uses **libsidplayfp-wasm 1.1.1** (SIDLite engine) for C64/SID emulation and streams its rendered PCM through the Web Audio API. The PWA service worker pre-caches the pinned JavaScript and WebAssembly engine assets when online, then caches any missed assets on first use so playback can work offline afterwards.
+
+The playback engine is distributed under **GPL-2.0-or-later**. Its upstream package includes the GPL license, third-party notices, modifications record, and complete corresponding source archive: [libsidplayfp-wasm 1.1.1](https://www.npmjs.com/package/libsidplayfp-wasm) · [upstream source](https://github.com/chrisgleissner/libsidplayfp-wasm).
+
+Some interrupt-driven PSID tunes and RSID tunes require authentic C64 KERNAL, BASIC, and character-generator ROM images. Those copyrighted ROMs are not bundled; the player will report when a tune appears to produce no audio for this reason.
