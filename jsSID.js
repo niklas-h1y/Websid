@@ -182,6 +182,7 @@ function jsSID(bufferlen, background_noise)
             startcallback();
         this.playcont();
     }
+    this.resume = function() { return jsSID_audioCtx.resume(); };
     this.playcont = function() {
         jsSID_scriptNode.connect(jsSID_audioCtx.destination);
     }
