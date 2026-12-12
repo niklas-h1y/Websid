@@ -42,117 +42,143 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1120px;m
 <footer class="footer"><span>WEBSID · MADE FOR THE LOVE OF THE SID CHIP</span><span>OFFLINE-READY PWA · NO TRACKING</span></footer>
 </div>
 <div class="toast" id="toast" role="status"></div>
-<script src="./jsSID.js"></script>
-<script>
+<script type="module">
 (() => {
   const $ = id => document.getElementById(id);
-  const state = { player:null, buffer:null, meta:null, subtune:0, playing:false, startedAt:0, elapsedBefore:0, timer:null, toastTimer:null };
+  const LIB_URL = 'https://cdn.jsdelivr.net/npm/libsidplayfp-wasm@1.1.1/dist/index.js';
+  const state = { engine:null, buffer:null, meta:null, audio:null, processor:null, gain:null, playing:false, subtune:0, pcm:null, pcmOffset:0, timer:null, toastTimer:null, emptyReads:0 };
   const scopes=[1,2,3].map(n=>({canvas:$('scope'+n),ctx:$('scope'+n).getContext('2d')}));
-  function toast(message){ $('toast').textContent=message; $('toast').classList.add('show'); clearTimeout(state.toastTimer); state.toastTimer=setTimeout(()=>$('toast').classList.remove('show'),2800); }
-  function cleanText(bytes){ return new TextDecoder('windows-1252').decode(bytes).replace(/\0/g,'').trim() || 'Unknown'; }
+  function toast(message){ $('toast').textContent=message; $('toast').classList.add('show'); clearTimeout(state.toastTimer); state.toastTimer=setTimeout(()=>$('toast').classList.remove('show'),3800); }
+  function cleanText(bytes){ return new TextDecoder('windows-1252').decode(bytes).replace(/\\0/g,'').trim() || 'Unknown'; }
   function parseSid(buffer){
-    const b=new DataView(buffer); const u=new Uint8Array(buffer);
+    const b=new DataView(buffer),u=new Uint8Array(buffer);
     if(buffer.byteLength<0x76) throw Error('This file is too small to be a valid SID tune.');
-    const magic=String.fromCharCode(u[0],u[1]); if(magic!=='PSID'&&magic!=='RSID') throw Error('Not a valid PSID or RSID file.');
-    const version=b.getUint16(4), offset=b.getUint16(6), songs=b.getUint16(14), start=b.getUint16(16);
-    if(!songs || offset>=buffer.byteLength || offset<(version>=2?0x7C:0x76)) throw Error('The SID header looks invalid or incomplete.');
+    const magic=String.fromCharCode(u[0],u[1]);
+    if(magic!=='PSID'&&magic!=='RSID') throw Error('Not a valid PSID or RSID file.');
+    const version=b.getUint16(4),offset=b.getUint16(6),songs=b.getUint16(14),start=b.getUint16(16);
+    if(!songs||offset>=buffer.byteLength||offset<(version>=2?0x7c:0x76)) throw Error('The SID header looks invalid or incomplete.');
     return {magic,version,offset,songs,start:Math.min(Math.max(start,1),songs),title:cleanText(u.slice(0x16,0x36)),author:cleanText(u.slice(0x36,0x56)),released:cleanText(u.slice(0x56,0x76))};
   }
-  function timeFmt(sec){ if(!Number.isFinite(sec)||sec<0)return '00:00'; const n=Math.floor(sec); return String(Math.floor(n/60)).padStart(2,'0')+':'+String(n%60).padStart(2,'0'); }
   function setStatus(text,live=false){ $('statusText').textContent=text; $('liveDot').classList.toggle('live',live); }
+  function timeFmt(sec){const n=Math.max(0,Math.floor(sec||0));return String(Math.floor(n/60)).padStart(2,'0')+':'+String(n%60).padStart(2,'0');}
   function updateSubtunes(){
-    $('subCount').textContent='('+state.meta.songs+')'; const list=$('subList'); list.innerHTML='';
-    for(let i=0;i<state.meta.songs;i++){ const btn=document.createElement('button'); btn.className='sub-item'+(i===state.subtune?' active':''); btn.innerHTML='<span>Subtune '+String(i+1).padStart(2,'0')+'</span><small>'+(i+1===state.meta.start?'DEFAULT':'TRACK')+'</small>'; btn.addEventListener('click',()=>playSubtune(i)); list.appendChild(btn); }
+    $('subCount').textContent='('+state.meta.songs+')';const list=$('subList');list.innerHTML='';
+    for(let i=0;i<state.meta.songs;i++){const btn=document.createElement('button');btn.className='sub-item'+(i===state.subtune?' active':'');btn.innerHTML='<span>Subtune '+String(i+1).padStart(2,'0')+'</span><small>'+(i+1===state.meta.start?'DEFAULT':'TRACK')+'</small>';btn.addEventListener('click',()=>playSubtune(i));list.appendChild(btn);}
   }
-  function stopTimer(){ clearInterval(state.timer); state.timer=null; }
-  function currentTime(){ return state.elapsedBefore+(state.playing?(performance.now()-state.startedAt)/1000:0); }
+  function ensureAudio(){
+    if(state.audio)return;
+    const AudioCtx=window.AudioContext||window.webkitAudioContext;
+    if(!AudioCtx)throw Error('This browser does not support Web Audio.');
+    state.audio=new AudioCtx();
+    state.gain=state.audio.createGain();state.gain.gain.value=Number($('volume').value)/100;
+    state.processor=state.audio.createScriptProcessor(4096,0,2);
+    state.processor.onaudioprocess=event=>{
+      const left=event.outputBuffer.getChannelData(0),right=event.outputBuffer.getChannelData(1);
+      left.fill(0);right.fill(0);
+      if(!state.playing||!state.engine)return;
+      let written=0,attempts=0;
+      while(written<left.length&&attempts++<12){
+        if(!state.pcm||state.pcmOffset>=state.pcm.length){
+          try{state.pcm=state.engine.renderCycles(100000);state.pcmOffset=0;}
+          catch(error){console.error('SID render:',error);state.pcm=null;}
+          if(!state.pcm||state.pcm.length<2){state.emptyReads++;state.pcm=null;break;}
+        }
+        const available=Math.floor((state.pcm.length-state.pcmOffset)/2);
+        const count=Math.min(available,left.length-written);
+        for(let i=0;i<count;i++){left[written+i]=state.pcm[(state.pcmOffset+i*2)]/32768;right[written+i]=state.pcm[(state.pcmOffset+i*2)+1]/32768;}
+        written+=count;state.pcmOffset+=count*2;
+      }
+      if(written===0){state.emptyReads++;if(state.emptyReads>80){state.playing=false;$('playBtn').textContent='▶';setStatus('NO AUDIO OUTPUT');toast('This tune may need genuine C64 system ROMs (KERNAL, BASIC and CHARGEN). The player does not include copyrighted ROM files.');}}
+      else state.emptyReads=0;
+    };
+    state.processor.connect(state.gain);state.gain.connect(state.audio.destination);
+  }
+  function clearAudioQueue(){state.pcm=null;state.pcmOffset=0;state.emptyReads=0;}
   function noteName(hz){if(!hz||hz<1)return '—';const midi=Math.round(69+12*Math.log2(hz/440));return ['C','C♯','D','D♯','E','F','F♯','G','G♯','A','A♯','B'][(midi%12+12)%12]+(Math.floor(midi/12)-1);}
   function drawScopes(){
-    const voices=state.player&&state.player.getVoiceData?state.player.getVoiceData():[];
+    const regs=state.engine?.getSidStatus(0);
     scopes.forEach(({canvas,ctx},i)=>{
-      const w=canvas.width,h=canvas.height,v=voices[i]||{},amp=(v.envelope||0)/255;
+      const w=canvas.width,h=canvas.height,base=i*7;
       ctx.clearRect(0,0,w,h);ctx.fillStyle='#090e18';ctx.fillRect(0,0,w,h);
-      ctx.strokeStyle='#1b2940';ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(0,h/2);ctx.lineTo(w,h/2);ctx.stroke();
-      const wave=v.waveform||0, freq=v.frequency||0, active=state.playing&&freq>0&&wave>0;
+      ctx.strokeStyle='#1b2940';ctx.beginPath();ctx.moveTo(0,h/2);ctx.lineTo(w,h/2);ctx.stroke();
+      let hz=0,wave=0,pulse=2048,gate=false;
+      if(regs&&regs.length>=32){
+        const word=regs[base]|(regs[base+1]<<8);hz=word*985248/16777216;
+        pulse=(regs[base+2]|((regs[base+3]&15)<<8));wave=regs[base+4]&0xf0;gate=!!(regs[base+4]&1);
+      }
+      const active=state.playing&&hz>0&&wave>0;
       ctx.strokeStyle=['#5de4dc','#9a83ff','#ff72b6'][i];ctx.lineWidth=2;ctx.beginPath();
       for(let x=0;x<w;x++){
-        const p=x/w*4*Math.PI, phase=p;
-        let y=0;
+        const phase=x/w*4*Math.PI;let y=0;
         if(wave&0x10)y=Math.sin(phase);
-        if(wave&0x20)y=Math.max(-1,Math.min(1,1-2*((phase/(2*Math.PI))%1)));
+        if(wave&0x20)y=1-2*((phase/(2*Math.PI))%1);
         if(wave&0x40)y=2/Math.PI*Math.asin(Math.sin(phase));
-        if(wave&0x80)y=((phase/(2*Math.PI))%1)<((v.pulse||2048)/4096)?1:-1;
-        if(!wave)y=0;
-        const yy=h/2-y*(h*.38)*Math.max(.12,amp);
+        if(wave&0x80)y=((phase/(2*Math.PI))%1)<(pulse/4096)?1:-1;
+        const yy=h/2-y*(h*.36);
         if(x===0)ctx.moveTo(x,yy);else ctx.lineTo(x,yy);
       }
       ctx.stroke();
-      const n=i+1;$('note'+n).textContent=active?noteName(freq):'—';
+      const n=i+1;$('note'+n).textContent=active?noteName(hz):'—';
       $('wave'+n).textContent=active?(['TRI','SAW','PULSE','NOISE'].filter((_,j)=>wave&(0x10<<j)).join(' + ')||'ACTIVE'):'SILENT';
-      $('env'+n).textContent='ENV '+Math.round(amp*100)+'%';
-      $('meter'+n).style.width=(active?amp*100:0)+'%';
+      $('env'+n).textContent=active?(gate?'GATE ON':'GATE OFF'):'—';
+      $('meter'+n).style.width=active?'75%':'0%';
     });
   }
-  function startTimer(){
-    stopTimer(); state.startedAt=performance.now(); state.timer=setInterval(()=>{
-      const t=currentTime(); $('elapsed').textContent=timeFmt(t);
-      drawScopes();
-    },50);
-  }
-  function pause(){ if(!state.player||!state.playing)return; state.player.pause(); state.elapsedBefore=currentTime(); state.playing=false; stopTimer(); $('playBtn').textContent='▶'; setStatus('PAUSED'); }
-  function playSubtune(index){
-    if(!state.player||!state.buffer)return;
-    try{
-      state.subtune=index; state.elapsedBefore=0; state.playing=false; stopTimer();
-      const model=$('chipModel').value;
-      state.player.setvolume(Number($('volume').value)/100);
-      state.player.loadLocal(state.buffer.slice(0),index);
-      state.player.setmodel(model==='auto'?state.player.getprefmodel():Number(model));
-      if(state.player.resume) state.player.resume().catch(()=>{});
-      state.playing=true; $('playBtn').textContent='Ⅱ'; $('elapsed').textContent='00:00'; $('progressFill').style.width='0%';
-      setStatus('PLAYING · '+(state.meta.magic),true); updateSubtunes(); startTimer();
-    }catch(err){console.error(err);toast('Could not start this subtune: '+err.message);setStatus('PLAYBACK ERROR');}
-  }
-  function loadFile(file){
+  function startVisualTimer(){clearInterval(state.timer);state.timer=setInterval(()=>{if(state.engine){$('elapsed').textContent=timeFmt(state.engine.getTimeMs()/1000);drawScopes();}},50);}
+  async function loadFile(file){
     if(!file)return;
     if(!/\.(sid|mus)$/i.test(file.name)){toast('Please choose a .sid file.');return;}
-    const reader=new FileReader();
-    reader.onerror=()=>toast('Could not read that file.');
-    reader.onload=()=>{
-      try{
-        const buffer=reader.result, meta=parseSid(buffer);
-        if(typeof jsSID!=='function') throw Error('SID emulator failed to load. Refresh the page and try again.');
-        if(state.player){try{state.player.stop();}catch(e){}}
-        state.meta=meta;state.buffer=buffer;state.subtune=meta.start-1;
-        state.metaModel=8580;
-        state.player=new jsSID(16384,0);
-        $('trackTitle').textContent=meta.title;$('trackAuthor').textContent=meta.author+(meta.released!=='Unknown'?' · '+meta.released:'');
-        $('formatBadge').textContent=meta.magic+' v'+meta.version;
-        $('duration').textContent='LIVE';$('elapsed').textContent='00:00';$('playBtn').disabled=false;
-        $('chipModel').value='auto';updateSubtunes();playSubtune(state.subtune);
-        toast('Loaded '+file.name);
-      }catch(err){console.error(err);toast(err.message||'Unable to load this SID file.');}
-    };
-    reader.readAsArrayBuffer(file);
+    try{
+      const buffer=await file.arrayBuffer(),meta=parseSid(buffer);
+      setStatus('LOADING SID ENGINE');
+      ensureAudio();
+      if(!state.engine){
+        const {SidAudioEngine}=await import(LIB_URL);
+        state.engine=new SidAudioEngine({engine:'sidlite',sampleRate:state.audio.sampleRate,stereo:true});
+      }
+      state.playing=false;clearAudioQueue();clearInterval(state.timer);
+      await state.engine.loadSidBuffer(new Uint8Array(buffer),meta.start-1);
+      state.buffer=buffer;state.meta=meta;state.subtune=meta.start-1;
+      $('trackTitle').textContent=meta.title;$('trackAuthor').textContent=meta.author+(meta.released!=='Unknown'?' · '+meta.released:'');
+      $('formatBadge').textContent=meta.magic+' v'+meta.version;$('duration').textContent='LIVE';$('elapsed').textContent='00:00';
+      $('playBtn').disabled=false;$('playBtn').textContent='▶';updateSubtunes();drawScopes();setStatus('TUNE READY');
+      toast('Loaded '+file.name+' — press Play.');
+    }catch(error){console.error(error);setStatus('LOAD ERROR');toast('Could not load SID: '+(error?.message||error));}
+  }
+  async function playSubtune(index){
+    if(!state.engine||!state.meta)return;
+    try{
+      ensureAudio();await state.audio.resume();
+      if(index!==state.subtune||!state.engine.hasTune())await state.engine.selectSong(index);
+      state.subtune=index;clearAudioQueue();state.playing=true;$('playBtn').textContent='Ⅱ';$('elapsed').textContent='00:00';updateSubtunes();setStatus('PLAYING · '+state.meta.magic,true);startVisualTimer();
+    }catch(error){console.error(error);state.playing=false;setStatus('PLAYBACK ERROR');toast('Could not start tune: '+(error?.message||error));}
+  }
+  async function stopPlayback(){
+    state.playing=false;clearAudioQueue();clearInterval(state.timer);
+    if(state.engine&&state.meta){try{await state.engine.selectSong(state.subtune);}catch(error){console.error(error);}}
+    $('playBtn').textContent='▶';$('elapsed').textContent='00:00';drawScopes();setStatus('STOPPED');
   }
   $('chooseBtn').addEventListener('click',()=>$('fileInput').click());
   $('fileInput').addEventListener('change',e=>{loadFile(e.target.files[0]);e.target.value='';});
-  $('playBtn').addEventListener('click',()=>{
-    if(!state.player)return;
-    if(state.playing){pause();return;}
-    if(state.elapsedBefore>0){try{state.player.playcont();if(state.player.resume)state.player.resume().catch(()=>{});state.playing=true;startTimer();$('playBtn').textContent='Ⅱ';setStatus('PLAYING',true);}catch(e){playSubtune(state.subtune);}}
-    else playSubtune(state.subtune);
+  $('playBtn').addEventListener('click',async()=>{
+    if(!state.engine)return;
+    if(state.playing){state.playing=false;clearInterval(state.timer);$('playBtn').textContent='▶';setStatus('PAUSED');drawScopes();}
+    else await playSubtune(state.subtune);
   });
-  $('stopBtn').addEventListener('click',()=>{if(!state.player)return;try{state.player.stop();}catch(e){}state.playing=false;state.elapsedBefore=0;stopTimer();$('playBtn').textContent='▶';$('elapsed').textContent='00:00';drawScopes();setStatus('STOPPED');});
+  $('stopBtn').addEventListener('click',stopPlayback);
   $('nextBtn').addEventListener('click',()=>{if(state.meta)playSubtune((state.subtune+1)%state.meta.songs);});
-  $('volume').addEventListener('input',e=>{if(state.player)state.player.setvolume(Number(e.target.value)/100);});
-  $('chipModel').addEventListener('change',()=>{if(state.player&&state.meta)state.player.setmodel($('chipModel').value==='auto'?state.metaModel:Number($('chipModel').value));});
+  $('volume').addEventListener('input',e=>{if(state.gain)state.gain.gain.value=Number(e.target.value)/100;});
+  $('chipModel').addEventListener('change',async()=>{
+    if(!state.engine||!state.meta)return;
+    try{state.playing=false;clearAudioQueue();const model=$('chipModel').value;if(model!=='auto')await state.engine.setEmulationConfig({sidModel:model==='6581'?'MOS6581':'MOS8580',forceSidModel:true});else await state.engine.setEmulationConfig({forceSidModel:false});await playSubtune(state.subtune);}
+    catch(error){console.error(error);toast('Could not change SID model: '+error.message);}
+  });
   const zone=$('dropZone');
   ['dragenter','dragover'].forEach(ev=>zone.addEventListener(ev,e=>{e.preventDefault();zone.classList.add('drag');}));
   ['dragleave','drop'].forEach(ev=>zone.addEventListener(ev,e=>{e.preventDefault();zone.classList.remove('drag');}));
   zone.addEventListener('drop',e=>loadFile(e.dataTransfer.files[0]));
   document.addEventListener('keydown',e=>{if(e.target.matches('input,select,button'))return;if(e.code==='Space'){e.preventDefault();$('playBtn').click();}});
-  if('serviceWorker' in navigator && location.protocol!=='file:') window.addEventListener('load',()=>navigator.serviceWorker.register('./sw.js').catch(err=>console.warn('PWA worker:',err)));
+  if('serviceWorker' in navigator&&location.protocol!=='file:')window.addEventListener('load',()=>navigator.serviceWorker.register('./sw.js').catch(err=>console.warn('PWA worker:',err)));
   let installPrompt=null;
   window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();installPrompt=e;$('installBtn').hidden=false;});
   $('installBtn').addEventListener('click',async()=>{if(!installPrompt)return;installPrompt.prompt();await installPrompt.userChoice;installPrompt=null;$('installBtn').hidden=true;});
