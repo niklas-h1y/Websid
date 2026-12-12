@@ -31,7 +31,7 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1120px;m
   <div class="progress-wrap"><div class="progress-line"><div class="progress-fill" id="progressFill"></div></div><div class="time-row"><span id="elapsed">00:00</span><span id="duration">--:--</span></div></div>
   <div class="controls"><button class="icon-btn" id="stopBtn" title="Stop" aria-label="Stop">■</button><button class="play-btn" id="playBtn" title="Play" aria-label="Play" disabled>▶</button><button class="icon-btn" id="nextBtn" title="Next subtune" aria-label="Next subtune">↠</button></div>
   <div class="settings"><label class="setting">VOLUME <input id="volume" type="range" min="0" max="100" value="75"></label><label class="setting">CHIP <select id="chipModel"><option value="auto">Auto</option><option value="6581">6581</option><option value="8580">8580</option></select></label></div>
-  <p class="notice">Playback is processed locally in your browser. Some RSID tunes and advanced SID features may not be compatible with this legacy emulation core.</p>
+  <p class="notice">Powered by the libsidplayfp C64 emulator. A few interrupt-driven or RSID tunes may also need authentic C64 system ROMs, which are not bundled.</p>
 </section>
 <aside class="side">
   <section class="card drop-card" id="dropZone"><div class="upload-icon">↥</div><h3>Drop your SID file</h3><p>Choose a .sid or .mus file from your device. Nothing gets uploaded.</p><button class="primary" id="chooseBtn">CHOOSE A FILE</button><input id="fileInput" type="file" accept=".sid,audio/prs.sid,application/octet-stream"></section>
@@ -49,7 +49,7 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1120px;m
   const state = { engine:null, buffer:null, meta:null, audio:null, processor:null, gain:null, playing:false, subtune:0, pcm:null, pcmOffset:0, timer:null, toastTimer:null, emptyReads:0 };
   const scopes=[1,2,3].map(n=>({canvas:$('scope'+n),ctx:$('scope'+n).getContext('2d')}));
   function toast(message){ $('toast').textContent=message; $('toast').classList.add('show'); clearTimeout(state.toastTimer); state.toastTimer=setTimeout(()=>$('toast').classList.remove('show'),3800); }
-  function cleanText(bytes){ return new TextDecoder('windows-1252').decode(bytes).replace(/\\0/g,'').trim() || 'Unknown'; }
+  function cleanText(bytes){ return new TextDecoder('windows-1252').decode(bytes).replace(/\0/g,'').trim() || 'Unknown'; }
   function parseSid(buffer){
     const b=new DataView(buffer),u=new Uint8Array(buffer);
     if(buffer.byteLength<0x76) throw Error('This file is too small to be a valid SID tune.');
