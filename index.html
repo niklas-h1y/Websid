@@ -34,7 +34,7 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1120px;m
   <p class="notice">Playback is processed locally in your browser. Some RSID tunes and advanced SID features may not be compatible with this legacy emulation core.</p>
 </section>
 <aside class="side">
-  <section class="card drop-card" id="dropZone"><div class="upload-icon">↥</div><h3>Drop your SID file</h3><p>Choose a .sid or .mus file from your device. Nothing gets uploaded.</p><button class="primary" id="chooseBtn">CHOOSE A FILE</button><input id="fileInput" type="file" accept=".sid,.mus,audio/prs.sid,application/octet-stream"></section>
+  <section class="card drop-card" id="dropZone"><div class="upload-icon">↥</div><h3>Drop your SID file</h3><p>Choose a .sid or .mus file from your device. Nothing gets uploaded.</p><button class="primary" id="chooseBtn">CHOOSE A FILE</button><input id="fileInput" type="file" accept=".sid,audio/prs.sid,application/octet-stream"></section>
   <section class="card sub-card"><div class="label">Subtunes <span id="subCount">(0)</span></div><div class="sub-list" id="subList"><div class="empty">Load a tune to see its subtunes.</div></div></section>
   <section class="card visual-card"><div class="visual-head"><span class="label">Signal monitor</span><span class="voice-tag">3 VOICES · SID</span></div><div class="bars" id="bars" aria-label="Audio activity visualization"></div></section>
 </aside>
@@ -89,7 +89,7 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1120px;m
   }
   function loadFile(file){
     if(!file)return;
-    if(!/\.(sid|mus)$/i.test(file.name)){toast('Please choose a .sid or .mus file.');return;}
+    if(!/\.(sid|mus)$/i.test(file.name)){toast('Please choose a .sid file.');return;}
     const reader=new FileReader();
     reader.onerror=()=>toast('Could not read that file.');
     reader.onload=()=>{
