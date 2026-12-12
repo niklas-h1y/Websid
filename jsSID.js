@@ -116,8 +116,15 @@ function jsSID(bufferlen, background_noise)
 
         var filedata = new Uint8Array(sid);
         //SID-file format information can be found at HVSC
-        var i, strend, offs = filedata[7];
-        loadaddr = filedata[8] + filedata[9] ? filedata[8] * 256 + filedata[9] : filedata[offs] + filedata[offs + 1] * 256;
+        var i, strend, offs = (filedata[6] << 8) | filedata[7], dataStart;
+        // PSID/RSID stores a 16-bit data offset. An embedded little-endian
+        // load address is present only when the header load address is zero.
+        loadaddr = (filedata[8] << 8) | filedata[9];
+        dataStart = offs;
+        if (!loadaddr) {
+            loadaddr = filedata[dataStart] | (filedata[dataStart + 1] << 8);
+            dataStart += 2;
+        }
 
         for (i = 0; i < 32; i++)
             timermode[31 - i] = filedata[0x12 + (i >> 3)] & Math.pow(2, 7 - i % 8);
@@ -125,9 +132,9 @@ function jsSID(bufferlen, background_noise)
         for (i = 0; i < memory.length; i++)
             memory[i] = 0;
 
-        for (i = offs + 2; i < filedata.byteLength; i++) {
-            if (loadaddr + i - (offs + 2) < memory.length)
-                memory[loadaddr + i - (offs + 2)] = filedata[i];
+        for (i = dataStart; i < filedata.byteLength; i++) {
+            if (loadaddr + i - dataStart < memory.length)
+                memory[loadaddr + i - dataStart] = filedata[i];
         }
 
         strend = 1;
@@ -217,6 +224,28 @@ function jsSID(bufferlen, background_noise)
     }
     this.getoutput = function() {
         return (output / OUTPUT_SCALEDOWN) * (memory[0xD418] & 0xF);
+    }
+    // Snapshot the three primary SID voices for live per-channel visualization.
+    this.getVoiceData = function() {
+        var voices = [];
+        for (var v = 0; v < 3; v++) {
+            var a = 0xD400 + v * 7;
+            var freq = memory[a] | (memory[a + 1] << 8);
+            var control = memory[a + 4];
+            voices.push({
+                frequency: freq * 985248 / 16777216,
+                control: control,
+                waveform: (control & 0xF0) || 0,
+                gate: !!(control & 1),
+                attack: memory[a + 5] >> 4,
+                decay: memory[a + 5] & 15,
+                sustain: memory[a + 6] >> 4,
+                release: memory[a + 6] & 15,
+                envelope: envcnt[v] || 0,
+                pulse: ((memory[a + 2] | (memory[a + 3] << 8)) & 0x0FFF)
+            });
+        }
+        return voices;
     }
     this.getplaytime = function() {
         return parseInt(playtime);
